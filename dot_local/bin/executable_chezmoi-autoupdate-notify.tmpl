@@ -49,8 +49,9 @@ find "$STAMP_DIR" -name 'last-push.*' -mtime +30 -delete 2>/dev/null || true
 # Set by a per-host block that owns paging on this box — it must not fall
 # through to the generic channels and page by a second route.
 handled=0
-{{ if eq .chezmoi.hostname "bakkies" -}}
-# --- bakkies: a headless production mail server. No notify-jay, no desktop.
+{{ if or (eq .chezmoi.hostname "bakkies") (eq .chezmoi.hostname "enya") -}}
+# --- bakkies and enya: headless servers with a local MTA on :25 (enya's exim4 relays
+# through bakkies). No notify-jay, no desktop.
 # Same two channels as the root nag scripts on this host
 # (~/w/docker-compose/scripts/cert-expiry-nag.sh). Throttling is global, above.
 MAIL_TO="yair@albanialink.com"
@@ -59,7 +60,7 @@ SMTP_URL="smtp://127.0.0.1:25"
 OC_ALERT_LIB="/home/oc/.openclaw/workspace/scripts/alert-lib.sh"
 curl --silent --show-error --max-time 25 \
     --mail-from "$MAIL_FROM" --mail-rcpt "$MAIL_TO" --url "$SMTP_URL" -T - <<EOF >/dev/null 2>&1 || true
-From: ${WHO} ${NOTIFY_SOURCE} <${MAIL_FROM}>
+From: "${WHO} ${NOTIFY_SOURCE}" <${MAIL_FROM}>
 To: ${MAIL_TO}
 Subject: [${WHO}] ${NOTIFY_SOURCE} needs a human
 Date: $(date -R)
