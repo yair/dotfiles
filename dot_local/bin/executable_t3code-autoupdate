@@ -13,7 +13,7 @@
 #           nothing has worked in this backend for at least that long.
 #           Terminals opened in t3 do not count; agents only.
 #   busy  -> log and exit; the timer tries again next hour.
-#   idle  -> t3 update --channel stable --yes.
+#   idle  -> t3 update <stable version from npm> --yes.
 #
 # Where agents live. Since 0.1.0 t3 starts each agent in its own scope, outside
 # the service: app-t3code-agents.slice/app-t3code-agents-<hash>.slice/
@@ -32,10 +32,21 @@
 # Only within a release line: a stable release that changes major.minor
 # (0.0.45 -> 0.1.0 was Orchestrator V2: a new database, re-pairing every
 # client, a new mobile app) is held and paged once per held version. Yair
-# applies it by hand, after which that line's patches update here again:
-#   npx --yes t3@latest update --channel stable --yes
+# applies it by hand with the command in the page, which names the version
+# whose notes he read (npm's tag may have moved on since), after which that
+# line's patches update here again:
+#   npx --yes t3@<that version> update <that version> --yes
 #
 # Stable only: the store-published mobile apps cannot connect to nightlies.
+# By exact version: given no version, `t3 update` finds the newest release by
+# listing GitHub's releases through its REST API, anonymously unless a token is
+# set. GitHub allows 60 such requests an hour per public IP, shared with every
+# other client behind it, and 0.1.15's run failed there with a 403 on
+# 2026-12-09. Given a version, t3 skips that listing and downloads from
+# github.com/.../releases/download, which is not the rate-limited API. We read
+# that version from npm anyway (below), so we pass it, and no home needs a
+# GitHub token for this. Any token in the environment is dropped for the run,
+# so every home updates the same way.
 # Failures page through chezmoi-autoupdate-notify (NOTIFY_SOURCE names us).
 # Always exits 0; a no-op for a user without t3code.service.
 
@@ -126,14 +137,16 @@ line() { printf '%s' "$1" | cut -d. -f1,2; }
 if [ -n "$before" ] && [ "$(line "$before")" != "$(line "$target")" ]; then
     held="${XDG_STATE_HOME:-$HOME/.local/state}/t3code-autoupdate/held"
     if [ "$(cat "$held" 2>/dev/null)" != "$target" ]; then
-        notify "$who: t3 $target is a new release line (running $before); held, not installed. Read its release notes, then: npx --yes t3@latest update --channel stable --yes"
+        notify "$who: t3 $target is a new release line (running $before); held, not installed. Read its release notes, then: npx --yes t3@$target update $target --yes"
         mkdir -p "$(dirname "$held")" && printf '%s\n' "$target" > "$held"
     else
         log "holding $target (new release line; running $before)"
     fi
     exit 0
 fi
-if ! out=$(npx --yes t3@latest update --channel stable --yes 2>&1); then
+# Without GH_TOKEN / GITHUB_TOKEN, whatever this environment holds: t3 reads
+# them even for a named version, and could fall back to the API with them.
+if ! out=$(env -u GH_TOKEN -u GITHUB_TOKEN npx --yes "t3@$target" update "$target" --yes 2>&1); then
     # The error line, not the stack trace under it.
     why=$(printf '%s\n' "$out" | grep -v -e 'npm notice' -e '^[[:space:]]*at ' | grep -i 'error' | head -2)
     [ -n "$why" ] || why=$(printf '%s\n' "$out" | grep -v -e 'npm notice' -e '^[[:space:]]*at ' | tail -3)
