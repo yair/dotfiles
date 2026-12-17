@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The notifier throttles by message hash. Sort sessions and use fixed UTC
+# dates, never countdowns or connection status. Its 24 h window would drop
+# a day whenever the timer's random delay lands a run a few minutes under
+# 24 h after the last page; 20 h still pages at most once a day.
+set -uo pipefail
+PATH="$HOME/.local/bin:$PATH"
+systemctl --user cat t3code.service >/dev/null 2>&1 || exit 0
+who="$(id -un)@$(hostname -s)"
+notify() {
+    if command -v chezmoi-autoupdate-notify >/dev/null; then
+        PUSH_THROTTLE_HOURS=20 NOTIFY_SOURCE=t3code-pairing-check chezmoi-autoupdate-notify "$who: $1"
+    else
+        printf '%s: %s\n' "$who" "$1"
+    fi
+    exit 0
+}
+command -v jq >/dev/null || notify 'Install jq to check T3 session and certificate expiry.'
+# shellcheck source=/dev/null
+source "$HOME/.local/lib/t3code-backend.sh" || notify 'Missing t3code-backend.sh.'
+
+check_sessions() {
+    local t3
+    t3=$(t3_binary) || return 1
+    "$t3" auth session list --json 2>/dev/null | jq -er '
+        # t3 serializes UTC with fractional seconds.
+        now as $now |
+        sort_by(.sessionId) |
+        map((.expiresAt | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601) as $expiry |
+            select($expiry >= $now and $expiry <= $now + 5*86400) |
+            (.client.label // "unlabelled" | gsub("[[:cntrl:]]"; " ")) as $label |
+            "\($label) (\(.method)) expires \(.expiresAt[:10]) UTC. " +
+            "On this host run t3-pair-client \($label | @sh). " +
+            (if .method == "browser-session-cookie" then
+                "Open the link directly in that browser to sign in to this backend (cookie does not renew, #42190)."
+             else
+                "In the zhizi t3 tab or k60 app, remove the dead environment first (#55632), then Settings → Connections → Add environment and paste the link." +
+                (if .method == "dpop-access-token" then " DPoP sessions renew with use, so this client may be idle." else "" end)
+             end) +
+            " After reconnecting, run t3 auth session revoke \(.sessionId | @sh).")
+        | join("\n")
+    ' 2>/dev/null
+}
+
+check_certificate() {
+    local origin authority host port cert end
+    origin=$(t3_origin) || { echo 'Check T3CODE_PUBLIC_URL or T3CODE_HOST in t3code.service.'; return; }
+    [[ $origin == https://* ]] || return 0
+    authority=${origin#https://}
+    host=${authority%:*}
+    port=443
+    [[ $authority == *:* ]] && port=${authority##*:}
+    cert=$(timeout 15 openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/null) || return 1
+    end=$(printf '%s\n' "$cert" | openssl x509 -noout -enddate 2>/dev/null) || return 1
+    if ! printf '%s\n' "$cert" | openssl x509 -noout -checkend 1209600 >/dev/null 2>&1; then
+        end=$(date -u -d "${end#notAfter=}" +%F 2>/dev/null) || return 1
+        echo "Renew the HTTPS certificate for $authority (expires $end UTC, under 14 days left)."
+    fi
+}
+
+sessions=$(check_sessions) || sessions='Cannot list T3 sessions. Check the active binary and t3 auth session list --json.'
+certificate=$(check_certificate) || certificate='Cannot inspect the HTTPS certificate. Check OpenSSL and the T3 public endpoint.'
+if [[ -n $sessions && -n $certificate ]]; then
+    sessions+=$'\n'
+fi
+[[ -z $sessions$certificate ]] || notify "$sessions$certificate"
+exit 0

@@ -1,0 +1,7 @@
+[Unit]
+Description=Check this T3 backend for expiring sessions and HTTPS certificate
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/t3code-pairing-check

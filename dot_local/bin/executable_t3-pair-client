@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# A pairing link grants access. Keep it off disk, argv and the journal.
+set +x
+set -uo pipefail
+die() { printf 't3-pair-client: %s\n' "$1" >&2; exit 1; }
+
+if [[ $# -lt 1 || $# -gt 2 || -z $1 || $1 == -* || ( $# == 2 && $2 != --qr ) ]]; then
+    die 'usage: t3-pair-client <device-label> [--qr]'
+fi
+systemctl --user cat t3code.service >/dev/null 2>&1 || die 'no t3code.service for this user'
+[[ -t 1 ]] || die 'run directly in a terminal without redirecting stdout'
+command -v jq >/dev/null || die 'install jq first'
+# shellcheck source=/dev/null
+source "$HOME/.local/lib/t3code-backend.sh" || die 'missing backend helper'
+t3=$(t3_binary) || die 'cannot find the active t3 binary'
+origin=$(t3_origin) || die 'check T3CODE_PUBLIC_URL or T3CODE_HOST in t3code.service'
+
+# Discard diagnostics too. Neither a failed CLI nor a JSON parse error
+# should put any part of the response on stderr.
+unset link
+link=$("$t3" auth pairing create --label "$1" --ttl 5m --base-url "$origin" --json 2>/dev/null |
+    jq -er '.pairUrl | strings | select(test("^https?://[^[:space:]]+/pair#token=[^[:space:]]+$"))' 2>/dev/null) ||
+    die 'could not create a pairing link'
+printf '%s\n' "$link" \
+    'Paste in the zhizi t3 tab under Settings → Connections → Add environment, or in the k60 app. Do not open in a browser tab except to sign that tab into this very backend.'
+if [[ $# == 2 ]]; then
+    if command -v qrencode >/dev/null; then
+        printf '%s' "$link" | qrencode -t ansiutf8 2>/dev/null || die 'QR generation failed'
+    else
+        printf 'qrencode is missing. Paste the link instead.\n' >&2
+    fi
+fi

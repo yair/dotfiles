@@ -1,0 +1,10 @@
+[Unit]
+Description=Check T3 pairing and certificate expiry each morning
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
