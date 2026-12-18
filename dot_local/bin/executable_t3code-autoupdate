@@ -72,17 +72,42 @@ service_version() {
 systemctl --user cat "$unit" >/dev/null 2>&1 || { log "no $unit for this user; nothing to do"; exit 0; }
 command -v npx >/dev/null 2>&1 || { notify "$who: t3code-autoupdate cannot run: npx is not on PATH"; exit 0; }
 
-# The port is the unit's T3CODE_PORT (set by the host's bind drop-in), else
-# t3's default.
-port=$(systemctl --user show -p Environment --value "$unit" | tr ' ' '\n' | sed -n 's/^T3CODE_PORT=//p')
+# The address and port are the unit's T3CODE_HOST and T3CODE_PORT (set by the
+# host's bind drop-in), else t3's defaults. Behind an HTTPS proxy t3 listens on
+# loopback while the proxy holds the tailnet address on the same port for
+# webhooks only (zhizi task d1d46ce5), so "something listens on the port" no
+# longer means t3 is up: match t3's own address whenever the drop-in names
+# one. Only an unset T3CODE_HOST falls back to any listener on the port.
+environment=$(systemctl --user show -p Environment --value "$unit")
+port=$(printf '%s\n' "$environment" | tr ' ' '\n' | sed -n 's/^T3CODE_PORT=//p')
 port=${port:-3773}
-listening() { systemctl --user is-active --quiet "$unit" && ss -ltnH "sport = :$port" | grep -q .; }
+host=$(printf '%s\n' "$environment" | tr ' ' '\n' | sed -n 's/^T3CODE_HOST=//p')
+# want lists the socket(s) t3's own listener shows up as in ss; a wildcard
+# bind is matched as the wildcard socket itself, never as "anything".
+case $host in
+    localhost) want="127.0.0.1:$port" ;;
+    0.0.0.0) want="0.0.0.0:$port" ;;
+    ::|'[::]') want="[::]:$port *:$port" ;;
+    '') want= ;;
+    *:*) want="[${host#[}"; want="${want%]}]:$port" ;;
+    *) want="$host:$port" ;;
+esac
+listening() {
+    systemctl --user is-active --quiet "$unit" || return 1
+    if [ -n "$want" ]; then
+        ss -ltnH "sport = :$port" | awk -v want="$want" '
+            BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) ok[w[i]] = 1 }
+            ($4 in ok) { found = 1 } END { exit !found }'
+    else
+        ss -ltnH "sport = :$port" | grep -q .
+    fi
+}
 
 # Only update a server that is up. One that is still starting (the timer's
 # catch-up run right after boot) or restarting fails the update for nothing;
 # one that is down is systemd's to restart, not ours to page about hourly.
 if ! listening; then
-    log "$unit is not listening on :$port; not updating now"
+    log "$unit is not listening on ${want:-:$port}; not updating now"
     exit 0
 fi
 
@@ -168,6 +193,6 @@ done
 if [ "$up" -eq 1 ]; then
     log "updated ${before:-unknown} -> ${after:-unknown}"
 else
-    notify "$who: t3code updated ${before:-unknown} -> ${after:-unknown} but nothing listens on :$port after 60 s"
+    notify "$who: t3code updated ${before:-unknown} -> ${after:-unknown} but nothing listens on ${want:-:$port} after 60 s"
 fi
 exit 0
