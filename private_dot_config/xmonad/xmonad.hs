@@ -441,6 +441,11 @@ myKeys =
     , ("M-<Left>",     prevWS)                              -- Previous workspace
     , ("M-S-<Right>",  shiftToNext >> nextWS)               -- Move window to next workspace
     , ("M-S-<Left>",   shiftToPrev >> prevWS)               -- Move window to prev workspace
+
+    -- SECOND SCREEN (zhizi's desktop extended onto flea; ~/w/zhizi/docs/second-screen.md)
+    , ("M-<F8>",       spawn "second-screen toggle")        -- flea: attach to zhizi / back to its own desktop
+    , ("M-o",          nextScreen)                          -- Focus the other screen
+    , ("M-S-o",        shiftNextScreen >> nextScreen)       -- Send window to the other screen and follow it
     
     -- XMONAD CONTROLS
     , ("M-S-c",        io exitSuccess)                      -- Quit xmonad
