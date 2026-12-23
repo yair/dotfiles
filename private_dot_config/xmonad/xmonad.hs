@@ -4,6 +4,7 @@
 import XMonad
 import Data.Monoid
 import System.Exit
+import System.Posix.Unistd (getSystemID, nodeName)
 import qualified XMonad.StackSet as W
 import qualified Data.Map as M
 
@@ -407,9 +408,7 @@ myKeys =
 
     
     -- SYSTEM CONTROLS
---    , ("<XF86AudioRaiseVolume>",  spawn "pactl set-sink-volume @DEFAULT_SINK@ +5%")
---    , ("<XF86AudioLowerVolume>",  spawn "pactl set-sink-volume @DEFAULT_SINK@ -5%")
---    , ("<XF86AudioMute>",         spawn "pactl set-sink-mute @DEFAULT_SINK@ toggle")
+    -- Volume keys: see myHostKeys
     , ("<XF86MonBrightnessUp>",   spawn "brightnessctl set +5%")
     , ("<XF86MonBrightnessDown>", spawn "brightnessctl set 5%-")
     
@@ -453,6 +452,15 @@ myKeys =
     , ("M-S-l",        spawn "i3lock -c 000000")            -- Lock screen
     , ("M-S-q",        spawn "rofi -show power-menu -modi power-menu:rofi-power-menu") -- Power menu
     ]
+
+-- Keys that only one host has, by host name
+myHostKeys :: String -> [(String, X ())]
+myHostKeys "flea" =
+    [ ("<XF86AudioRaiseVolume>",  spawn "pactl set-sink-volume @DEFAULT_SINK@ +5%")
+    , ("<XF86AudioLowerVolume>",  spawn "pactl set-sink-volume @DEFAULT_SINK@ -5%")
+    , ("<XF86AudioMute>",         spawn "pactl set-sink-mute @DEFAULT_SINK@ toggle")
+    ]
+myHostKeys _ = []
 
 --------------------------------------------------------------------------------
 -- WALLPAPER MANAGEMENT FUNCTIONS (Nitrogen-based)
@@ -526,11 +534,11 @@ myXmobarPP = def
 -- MAIN - Putting it all together
 --------------------------------------------------------------------------------
 main :: IO ()
-main = xmonad
+main = getSystemID >>= \system -> xmonad
      . ewmhFullscreen
      . ewmh
      . withEasySB (statusBarProp "xmobar ~/.config/xmobar/xmobarrc" (pure myXmobarPP)) defToggleStrutsKey
-     $ myConfig
+     $ myConfig `additionalKeysP` myHostKeys (nodeName system)
 
 myConfig = def
     { terminal           = myTerminal
