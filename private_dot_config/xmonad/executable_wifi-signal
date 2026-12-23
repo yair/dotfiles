@@ -1,0 +1,22 @@
+#!/bin/sh
+# Print the Wi-Fi signal in dBm for polybar; "off" when not connected, "?" when
+# connected but nothing here can read the signal.
+PATH=$PATH:/usr/sbin:/sbin
+root=${WIFI_SIGNAL_ROOT:-}      # for tests
+said=off
+for phy in "$root"/sys/class/net/*/phy80211; do
+    [ -e "$phy" ] || continue
+    path=${phy%/phy80211}
+    interface=${path##*/}
+    [ "$(cat "$path/operstate")" = up ] || continue
+    signal=$(iw dev "$interface" link 2>/dev/null | awk '/signal:/ { print $2 }')
+    # Without iw: the kernel's older table, which not every driver fills.
+    [ -n "$signal" ] || signal=$(awk -v row="$interface:" '$1 == row { print int($4) }' \
+        "$root/proc/net/wireless" 2>/dev/null)
+    if [ -n "$signal" ]; then
+        echo "${signal}dBm"
+        exit
+    fi
+    said='?'
+done
+echo "$said"

@@ -16,6 +16,32 @@
 ;
 ;==========================================================
 
+; This file is a chezmoi template, shared by every host. What differs between
+; hosts is only in [host], just below; the rest of the file is the same
+; everywhere. After a change: chezmoi apply, then polybar-msg cmd restart.
+
+[host]
+{{ if eq .chezmoi.hostname "flea" -}}
+; flea: 1920x1080 on 14 inches, so a larger font. A laptop, so battery, volume
+; and brightness.
+height = 21pt
+font-0 = "terminus:pixelsize=16;2"
+font-1 = "Noto Sans:size=12;2"
+font-2 = "Noto Sans Symbols:size=12;2"
+font-3 = "terminus:bold:pixelsize=16;2"
+title = %title:0:28:...%
+modules-right = filesystem memory cpu wifi volume backlight battery xkeyboard systray date
+{{- else -}}
+; every other host
+height = 18pt
+font-0 = "terminus:size=11;1"
+font-1 = "Noto Sans:size=11;1"
+font-2 = "Noto Sans Symbols:size=11;1"
+font-3 = "terminus:bold:size=11;1"
+title = %title:0:60:...%
+modules-right = filesystem memory cpu wifi xkeyboard systray date
+{{- end }}
+
 [colors]
 background = #282A2E
 background-alt = #373B41
@@ -27,7 +53,7 @@ disabled = #707880
 
 [bar/example]
 width = 100%
-height = 18pt
+height = ${host.height}
 radius = 6
 
 ; dpi = 96
@@ -49,14 +75,15 @@ separator = |
 separator-foreground = ${colors.disabled}
 
 ;font-0 = monospace;2
-font-0 = "terminus:size=11;1"
-font-1 = "Noto Sans:size=11;1"
-font-2 = "Noto Sans Symbols:size=11;1"
+font-0 = ${host.font-0}
+font-1 = ${host.font-1}
+font-2 = ${host.font-2}
+; bold, for the host's name
+font-3 = ${host.font-3}
 
 modules-left = xworkspaces xwindow
-modules-center = uair
-;modules-right = filesystem pulseaudio xkeyboard memory cpu eth systray date
-modules-right = filesystem memory cpu xkeyboard systray date
+modules-center = hostname
+modules-right = ${host.modules-right}
 
 cursor-click = pointer
 cursor-scroll = ns-resize
@@ -105,42 +132,64 @@ label-empty-padding = 1
 
 [module/xwindow]
 type = internal/xwindow
-label = %title:0:60:...%
+label = ${host.title}
 
-; Pomodoro timer (uair, cargo-installed). Config: ~/.config/uair/uair.toml
-; Left-click: pause/resume. Right-click: skip to next session.
-; Middle-click: reset to start of cycle.
-[module/uair]
-type = custom/script
-exec = ~/.cargo/bin/uair
-tail = true
-click-left = ~/.cargo/bin/uairctl toggle
-click-right = ~/.cargo/bin/uairctl next
-click-middle = ~/.cargo/bin/uairctl jump w1
+; Which machine this is: flea's screen can show flea or zhizi.
+[module/hostname]
+type = custom/text
+format = {{ .chezmoi.hostname | upper | splitList "" | join " " }}
+format-font = 4
 
 [module/filesystem]
 type = internal/fs
 interval = 25
 
 mount-0 = /
-mount-1 = /home
 
 label-mounted = %{F#F0C674}%mountpoint%%{F-} %percentage_used%%
 
 label-unmounted = %mountpoint% not mounted
 label-unmounted-foreground = ${colors.disabled}
 
-[module/pulseaudio]
+; Scroll: volume. Click: mute. Right-click: the mixer.
+[module/volume]
 type = internal/pulseaudio
+interval = 2
 
-format-volume-prefix = "VOL "
+format-volume-prefix = "♫ "
+format-volume-prefix-font = 3
 format-volume-prefix-foreground = ${colors.primary}
 format-volume = <label-volume>
-
 label-volume = %percentage%%
 
-label-muted = muted
+format-muted-prefix = "♫ "
+format-muted-prefix-font = 3
+format-muted-prefix-foreground = ${colors.disabled}
+label-muted = mute
 label-muted-foreground = ${colors.disabled}
+
+click-right = pavucontrol
+
+; Scroll: brightness. Needs write access to the backlight (group video).
+[module/backlight]
+type = internal/backlight
+enable-scroll = true
+scroll-interval = 2
+format-prefix = "☼ "
+format-prefix-foreground = ${colors.primary}
+label = %percentage%%
+
+; Charge, the charge limit when one is set, and the time to empty (-) or to the
+; limit (+). Click: switch the limit between 80 and 100%. battery-limit comes
+; from flea's own repository (yair/flea).
+[module/battery]
+type = custom/script
+; exec, so that %pid% is battery-limit itself and not the shell around it
+exec = exec battery-limit bar
+tail = true
+click-left = battery-limit toggle; kill -USR1 %pid%
+format-prefix = "♃ "
+format-prefix-foreground = ${colors.primary}
 
 [module/xkeyboard]
 type = internal/xkeyboard
@@ -167,6 +216,14 @@ interval = 2
 format-prefix = "🕉️ "
 format-prefix-foreground = ${colors.primary}
 label = %percentage:2%%
+
+; Wi-Fi signal in dBm: about -50 is strong, -70 weak, -80 barely usable.
+[module/wifi]
+type = custom/script
+exec = ~/.config/xmonad/wifi-signal
+interval = 5
+format-prefix = "♒ "
+format-prefix-foreground = ${colors.primary}
 
 [network-base]
 type = internal/network
