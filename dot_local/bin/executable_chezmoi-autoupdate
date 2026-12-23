@@ -13,7 +13,7 @@
 #
 # Notifications: if an executable `chezmoi-autoupdate-notify` is on PATH, it is
 # called with a one-line message for anything needing attention (diverged pull,
-# conflicts, un-pushed commits). Wire it to your existing mail/Telegram. Absent
+# conflicts, un-pushed commits). It sends through notify-jay. Absent
 # -> messages just go to the log (journald when run under systemd).
 #
 # Clones of the skills repo are fast-forwarded first, with the same guards

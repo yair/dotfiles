@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# chezmoi-autoupdate-notify — how chezmoi-autoupdate, t3code-autoupdate and
+# t3code-pairing-check reach a human. Called with one message argument.
+#
+#   notify-jay       the fleet's one notifier, wherever it is installed
+#   notify-send      a home without it: a popup, in a logged-in X/Wayland session
+#   otherwise        stdout only (the callers log it; under systemd that lands
+#                    in journalctl --user -u <the job>)
+#
+# No channel is wired here, for any host: how a host sends is notify-jay's
+# business (/etc/notify-jay/notify-jay.conf, the notify-jay skill). If it lacks
+# something, change it there.
+#
+# The message ALWAYS reaches stdout, so the journal keeps a complete record of
+# every run even when paging is throttled.
+set -u
+msg="${1:-chezmoi-autoupdate: (no message)}"
+# Which job is asking. chezmoi-autoupdate leaves this unset; other unattended
+# jobs that share this pager (t3code-autoupdate) name themselves, so a page
+# says who sent it and which journal to read.
+NOTIFY_SOURCE="${NOTIFY_SOURCE:-chezmoi-autoupdate}"
+
+# --- Throttle, for EVERY channel below: the timer checks every 30 min, but a
+# fault that persists (an upstream/local conflict is the common one, and it
+# stays until a human resolves it) pages at most once per PUSH_THROTTLE_HOURS.
+# The stamp is keyed by a hash of the message, so a NEW fault pages at once
+# instead of being swallowed by an unrelated one from this morning. The
+# message still reaches stdout below, throttled or not, so the journal keeps
+# a complete per-run record.
+PUSH_THROTTLE_HOURS="${PUSH_THROTTLE_HOURS:-24}"
+STAMP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-autoupdate"
+HOST="$(hostname -s 2>/dev/null || hostname)"
+# Several homedirs on one host may run their own copy — say which one is asking.
+WHO="$(id -un)@${HOST}"
+SRC="$(chezmoi source-path 2>/dev/null || echo "$HOME/.local/share/chezmoi")"
+key="$(printf '%s' "$msg" | cksum | cut -d' ' -f1)"
+stamp="$STAMP_DIR/last-push.$key"
+mkdir -p "$STAMP_DIR" 2>/dev/null || true
+now="$(date +%s)"
+last="$(cat "$stamp" 2>/dev/null || echo 0)"
+if [ "$(( now - last ))" -lt "$(( PUSH_THROTTLE_HOURS * 3600 ))" ]; then
+    printf '%s\n' "$msg"      # journal only; a human was already told
+    exit 0
+fi
+printf '%s\n' "$now" > "$stamp" 2>/dev/null || true
+find "$STAMP_DIR" -name 'last-push.*' -mtime +30 -delete 2>/dev/null || true
+
+# cron and systemd may have a short PATH.
+notify_jay="$(command -v notify-jay || echo /usr/local/bin/notify-jay)"
+if [ -x "$notify_jay" ]; then
+    # It puts the host before the subject itself.
+    "$notify_jay" "${NOTIFY_SOURCE} of $(id -un) needs a human" "$(printf '%s\n\nAccount: %s   source: %s\nThrottled to one page per %sh per distinct message; full log: journalctl --user -u %s' "$msg" "$WHO" "$SRC" "$PUSH_THROTTLE_HOURS" "$NOTIFY_SOURCE")" </dev/null >/dev/null 2>&1
+elif command -v notify-send >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    notify-send -u normal "${NOTIFY_SOURCE} (${WHO})" "$msg" >/dev/null 2>&1
+fi
+printf '%s\n' "$msg"
+exit 0
