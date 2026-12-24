@@ -1,0 +1,140 @@
+#!/usr/bin/python3
+"""rofi-power-menu: lock, sleep, hibernate, log out, restart or shut down this computer.
+
+Mod+Shift+Q opens it: xmonad.hs runs rofi with this script as a mode, and rofi calls it
+first for the list and then with what was chosen (man 5 rofi-script). It offers only what
+this host can do. When something blocks an action, such as T3 while an agent works, it says
+so and asks, where systemctl alone would refuse without a word.
+
+    rofi-power-menu --do ACTION [--anyway]    do it now, without the menu
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+# name: label, command, what can block it, the question to ask first
+ACTIONS = {
+    "lock": ("Lock the screen (your password opens it)", ["i3lock", "-c", "000000"], None, None),
+    # Hibernates by itself later, where the host can; else only sleeps.
+    "sleep": ("Sleep", ["systemctl", "suspend-then-hibernate"], "sleep", None),
+    "hibernate": ("Hibernate", ["systemctl", "hibernate"], "sleep", None),
+    "logout": ("Log out", ["loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")], None,
+               "Log out? Open programs are closed."),
+    "restart": ("Restart", ["systemctl", "reboot"], "shutdown", "Restart? Open programs are closed."),
+    "shutdown": ("Shut down", ["systemctl", "poweroff"], "shutdown", "Shut down? Open programs are closed."),
+}
+
+# The question to logind, for the actions that are its to allow.
+LOGIND = {"sleep": "CanSuspend", "hibernate": "CanHibernate", "restart": "CanReboot", "shutdown": "CanPowerOff"}
+
+# What differs on a host: None leaves an action out, a text is asked first.
+HERE = {
+    # Hibernation is proven there; sleep (s2idle only) has never been tried.
+    "zhizi": {"sleep": None,
+              "hibernate": "Hibernate? T3, its agents and flea's second screen go offline until you wake it."},
+}.get(os.uname().nodename, {})
+
+
+def can(method):
+    """Whether logind thinks this host can do it; yes when it cannot be asked."""
+    done = subprocess.run(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                           "org.freedesktop.login1.Manager", method], capture_output=True, text=True)
+    return done.returncode != 0 or done.stdout.split()[-1].strip('"') not in ("na", "no")
+
+
+def possible(name):
+    if name in HERE and HERE[name] is None:
+        return False
+    return name not in LOGIND or can(LOGIND[name])
+
+
+def blockers(what):
+    """Who blocks this kind of action, each with the reason given."""
+    if not what:
+        return []
+    done = subprocess.run(["systemd-inhibit", "--list", "--json=short"], capture_output=True, text=True)
+    return sorted({f"{lock['who']}: {lock['why']}" for lock in json.loads(done.stdout or "[]")
+                   if lock["mode"].startswith("block") and what in lock["what"].split(":")})
+
+
+def row(label, info):
+    print(f"{label}\0info\x1f{info}")
+
+
+def option(name, value):
+    print(f"\0{name}\x1f{value}")
+
+
+def ask(name, message, yes, consent):
+    option("prompt", ACTIONS[name][0])
+    option("message", message)
+    row("No, go back", "menu")
+    row(yes, f"{name} {consent}")
+
+
+def show_menu():
+    option("prompt", "Power")
+    option("message", "")
+    for name, (label, *_) in ACTIONS.items():
+        if possible(name):
+            row(label, name)
+
+
+def escape(text):
+    """rofi reads its message as markup."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace("\n", " ")
+
+
+def chosen(info):
+    # consent: "" at first, "yes" to the plain question, "anyway" once the block was shown.
+    name, _, consent = info.partition(" ")
+    if name not in ACTIONS or not possible(name):
+        return show_menu()
+    label, _, what, question = ACTIONS[name]
+    question = HERE.get(name, question)
+    if consent != "anyway":
+        blocked = blockers(what)
+        if blocked:
+            warning = f"{escape('; '.join(blocked))}. Going on interrupts that."
+            return ask(name, f"{question} {warning}" if question else warning, f"{label} anyway", "anyway")
+        if question and not consent:
+            return ask(name, question, label, "yes")
+    # rofi waits for this script and holds the keyboard, which i3lock needs: let go first.
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "--do", name] + ["--anyway"] * (consent == "anyway"),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def do(name, anyway):
+    time.sleep(0.3)
+    label, command, what, _ = ACTIONS[name]
+    if name == "sleep" and not can("CanSuspendThenHibernate"):
+        command = ["systemctl", "suspend"]
+    if anyway and blockers(what):
+        command = ["sudo", "-n", *command, "--check-inhibitors=no"]
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode:
+        reason = done.stderr.strip() or f"{command[0]} failed ({done.returncode})"
+        print(reason, file=sys.stderr)
+        subprocess.run(["notify-send", "-u", "critical", f"{label}: it did not work", reason])
+    return done.returncode
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--do"] and args[1:2] and args[1] in ACTIONS and args[2:] in ([], ["--anyway"]):
+        return do(args[1], bool(args[2:]))
+    if "ROFI_RETV" not in os.environ:
+        sys.exit(__doc__)
+    option("no-custom", "true")
+    if os.environ["ROFI_RETV"] == "0":
+        show_menu()
+    else:
+        chosen(os.environ.get("ROFI_INFO", ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

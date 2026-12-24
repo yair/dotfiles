@@ -450,7 +450,7 @@ myKeys =
     , ("M-S-c",        io exitSuccess)                      -- Quit xmonad
     , ("M-S-r",        spawn "xmonad --recompile; xmonad --restart") -- Recompile & restart
     , ("M-S-l",        spawn "i3lock -c 000000")            -- Lock screen
-    , ("M-S-q",        spawn "rofi -show power-menu -modi power-menu:rofi-power-menu") -- Power menu
+    , ("M-S-q",        spawn "rofi -show power-menu -modi \"power-menu:$HOME/.config/xmonad/rofi-power-menu\"") -- Power menu
     ]
 
 -- Keys that only one host has, by host name
