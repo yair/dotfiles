@@ -81,26 +81,42 @@ command -v npx >/dev/null 2>&1 || { notify "$who: t3code-autoupdate cannot run: 
 
 # Only a missing command or one of t3's own is replaced: `t3 install` refuses
 # any other, and we do not ask it to. It writes a launcher and restarts nothing,
-# so a working agent does not matter here.
+# so a working agent does not matter here. A failure that leaves a working
+# command pages on its third separate day; one that leaves a broken command
+# pages at once.
 sync_command() {
-    local runtime version cli="$HOME/.local/bin/t3" out
+    local runtime version cli="$HOME/.local/bin/t3" out had="" ok="" today
+    local failed="${XDG_STATE_HOME:-$HOME/.local/state}/t3code-autoupdate/command.failed"
     runtime="${T3CODE_HOME:-$HOME/.t3}/runtime"
     version=$(service_version)
     [ -n "$version" ] && [ -x "$runtime/versions/$version/t3" ] || return 0
     if [ -e "$cli" ] || [ -L "$cli" ]; then
+        had=1
         # t3's launcher is a symlink into versions/ or a two-line sh script
         # that execs a path there.
         case "$(readlink -- "$cli" || head -c 4096 -- "$cli" | tr -d '\0')" in
-            *"/runtime/versions/$version/t3"*) return 0 ;;
+            *"/runtime/versions/$version/t3"*) rm -f "$failed"; return 0 ;;
             *"/runtime/versions/"*"/t3"*) ;;
             *) log "$cli is not t3's own launcher; left alone"; return 0 ;;
         esac
     fi
     if out=$(env -u T3CODE_INSTALL_BIN_DIR timeout 120 "$runtime/versions/$version/t3" install 2>&1 </dev/null); then
-        log "$cli now runs $version"
+        ok=1 had=1
     else
         log "t3 install: $(printf '%s\n' "$out" | head -3 | tr '\n' ' ')"
-        notify "$who: cannot point $cli at t3 $version, which the server runs; see journalctl --user -u t3code-autoupdate"
+    fi
+    if [ -n "$had" ] && ! timeout 60 "$cli" --version >/dev/null 2>&1 </dev/null; then
+        notify "$who: $cli does not start; the server runs t3 $version. Reinstall it: $runtime/versions/$version/t3 install"
+    elif [ -n "$ok" ]; then
+        rm -f "$failed"
+        log "$cli now runs $version"
+        return 0
+    fi
+    today=$(date +%F)
+    mkdir -p "$(dirname "$failed")"
+    grep -qxF "$today" "$failed" 2>/dev/null || printf '%s\n' "$today" >> "$failed"
+    if [ "$(grep -c . "$failed" 2>/dev/null)" -ge 3 ]; then
+        notify "$who: $cli could not be moved to the server's t3 since $(head -1 "$failed"); see journalctl --user -u t3code-autoupdate"
     fi
 }
 trap sync_command EXIT

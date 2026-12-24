@@ -11,6 +11,11 @@ case "$(systemctl --user is-system-running 2>/dev/null)" in
   *) echo "chezmoi: no user systemd session — arm agent-cli-autoupdate.timer by hand later"; exit 0 ;;
 esac
 systemctl --user daemon-reload
-systemctl --user enable --now agent-cli-autoupdate.timer >/dev/null 2>&1 \
-  && echo "chezmoi: agent-cli-autoupdate.timer armed (hourly tries, one update a day)" \
-  || echo "chezmoi: could not arm agent-cli-autoupdate.timer — check: systemctl --user status agent-cli-autoupdate.timer"
+if systemctl --user enable --now agent-cli-autoupdate.timer >/dev/null 2>&1; then
+  echo "chezmoi: agent-cli-autoupdate.timer armed (hourly tries, one update a day)"
+else
+  # Failing keeps the script pending: chezmoi runs it again on the next pass,
+  # and chezmoi-autoupdate pages about it.
+  echo "chezmoi: could not arm agent-cli-autoupdate.timer — check: systemctl --user status agent-cli-autoupdate.timer"
+  exit 1
+fi
