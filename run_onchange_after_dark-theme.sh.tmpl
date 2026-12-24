@@ -1,0 +1,21 @@
+{{- /* Empty, so chezmoi skips it, until the desktop is installed; then it runs once. */ -}}
+{{- if and (lookPath "xmonad") (lookPath "gsettings") (stat "/usr/share/glib-2.0/schemas/org.gnome.desktop.interface.gschema.xml") -}}
+#!/bin/sh
+# Dark for browsers and libadwaita, which ask the desktop portal; the portal reads
+# these two keys. They live in a database, not in a file chezmoi could own.
+# Runs again only when this script changes, so a later change by hand stays.
+set -u
+
+set_key() {
+  gsettings set org.gnome.desktop.interface "$1" "$2"
+  # Without a session bus gsettings saves nothing and still exits 0. Failing here
+  # makes chezmoi try again on its next run.
+  now=$(gsettings get org.gnome.desktop.interface "$1")
+  [ "$now" = "'$2'" ] && return
+  echo "dark-theme: $1 is $now, not '$2'. Is there a session bus?" >&2
+  exit 1
+}
+
+set_key color-scheme prefer-dark
+set_key gtk-theme Adwaita-dark
+{{ end -}}
