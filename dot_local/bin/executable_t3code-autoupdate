@@ -85,18 +85,27 @@ command -v npx >/dev/null 2>&1 || { notify "$who: t3code-autoupdate cannot run: 
 # command pages on its third separate day; one that leaves a broken command
 # pages at once.
 sync_command() {
-    local runtime version cli="$HOME/.local/bin/t3" out had="" ok="" today
+    local runtime version cli="$HOME/.local/bin/t3" out had="" ok="" today versions target=""
     local failed="${XDG_STATE_HOME:-$HOME/.local/state}/t3code-autoupdate/command.failed"
     runtime="${T3CODE_HOME:-$HOME/.t3}/runtime"
     version=$(service_version)
     [ -n "$version" ] && [ -x "$runtime/versions/$version/t3" ] || return 0
+    versions=$(readlink -m -- "$runtime/versions")
     if [ -e "$cli" ] || [ -L "$cli" ]; then
         had=1
-        # t3's launcher is a symlink into versions/ or a two-line sh script
-        # that execs a path there.
-        case "$(readlink -- "$cli" || head -c 4096 -- "$cli" | tr -d '\0')" in
-            *"/runtime/versions/$version/t3"*) rm -f "$failed"; return 0 ;;
-            *"/runtime/versions/"*"/t3"*) ;;
+        # t3's launcher is a symlink to this home's versions/<v>/t3, or a
+        # two-line sh script that execs it. Resolved with -m: the version it
+        # names may be gone.
+        if [ -L "$cli" ]; then
+            target=$(readlink -- "$cli")
+            case "$target" in /*) ;; *) target="$(dirname "$cli")/$target" ;; esac
+        elif [ "$(head -c 4096 -- "$cli" | tr -d '\0' | head -1)" = '#!/bin/sh' ] &&
+             [ "$(wc -l < "$cli")" -eq 2 ]; then
+            target=$(sed -n "2s/^exec '\(.*\)' \"\\\$@\"\$/\1/p" "$cli")
+        fi
+        case "${target:+$(readlink -m -- "$target")}" in
+            "$versions/$version/t3") rm -f "$failed"; return 0 ;;
+            "$versions"/*/t3) ;;
             *) log "$cli is not t3's own launcher; left alone"; return 0 ;;
         esac
     fi
