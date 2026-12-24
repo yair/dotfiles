@@ -1,0 +1,14 @@
+# agent-cli-autoupdate.timer — hourly tries; the script stops trying a tool
+# once it has succeeded that day.
+# NOTE: a --user timer only runs while the user has a systemd session. On a
+# headless box enable lingering once:  sudo loginctl enable-linger $USER
+[Unit]
+Description=Update the Claude Code and Codex CLIs once a day
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

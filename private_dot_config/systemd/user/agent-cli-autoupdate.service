@@ -1,0 +1,9 @@
+# agent-cli-autoupdate.service — one update pass (see ~/.local/bin/agent-cli-autoupdate).
+# Managed by chezmoi; armed by run_onchange_after_arm-agent-cli-autoupdate.sh.
+[Unit]
+Description=Update the Claude Code and Codex CLIs
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agent-cli-autoupdate

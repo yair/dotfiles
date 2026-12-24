@@ -47,6 +47,13 @@
 # that version from npm anyway (below), so we pass it, and no home needs a
 # GitHub token for this. Any token in the environment is dropped for the run,
 # so every home updates the same way.
+#
+# The `t3` command follows the server. `t3 update` moves only the launcher it
+# was started through, and we start it through npx, so ~/.local/bin/t3 stayed
+# at 0.1.9 on zhizi while the server went on to 0.1.17 (2026-12-24). So every
+# run, whichever way it ends, finishes by letting the server's own version
+# install itself as the command when it is not already (sync_command).
+#
 # Failures page through chezmoi-autoupdate-notify (NOTIFY_SOURCE names us).
 # Always exits 0; a no-op for a user without t3code.service.
 
@@ -71,6 +78,32 @@ service_version() {
 
 systemctl --user cat "$unit" >/dev/null 2>&1 || { log "no $unit for this user; nothing to do"; exit 0; }
 command -v npx >/dev/null 2>&1 || { notify "$who: t3code-autoupdate cannot run: npx is not on PATH"; exit 0; }
+
+# Only a missing command or one of t3's own is replaced: `t3 install` refuses
+# any other, and we do not ask it to. It writes a launcher and restarts nothing,
+# so a working agent does not matter here.
+sync_command() {
+    local runtime version cli="$HOME/.local/bin/t3" out
+    runtime="${T3CODE_HOME:-$HOME/.t3}/runtime"
+    version=$(service_version)
+    [ -n "$version" ] && [ -x "$runtime/versions/$version/t3" ] || return 0
+    if [ -e "$cli" ] || [ -L "$cli" ]; then
+        # t3's launcher is a symlink into versions/ or a two-line sh script
+        # that execs a path there.
+        case "$(readlink -- "$cli" || head -c 4096 -- "$cli" | tr -d '\0')" in
+            *"/runtime/versions/$version/t3"*) return 0 ;;
+            *"/runtime/versions/"*"/t3"*) ;;
+            *) log "$cli is not t3's own launcher; left alone"; return 0 ;;
+        esac
+    fi
+    if out=$(env -u T3CODE_INSTALL_BIN_DIR timeout 120 "$runtime/versions/$version/t3" install 2>&1 </dev/null); then
+        log "$cli now runs $version"
+    else
+        log "t3 install: $(printf '%s\n' "$out" | head -3 | tr '\n' ' ')"
+        notify "$who: cannot point $cli at t3 $version, which the server runs; see journalctl --user -u t3code-autoupdate"
+    fi
+}
+trap sync_command EXIT
 
 # The address and port are the unit's T3CODE_HOST and T3CODE_PORT (set by the
 # host's bind drop-in), else t3's defaults. Behind an HTTPS proxy t3 listens on

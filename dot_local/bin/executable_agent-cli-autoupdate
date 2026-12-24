@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# agent-cli-autoupdate — once a day, run Claude Code's and Codex's own
+# updaters in this home.
+#
+# Neither updates itself in the way we use them: Claude Code only does so from
+# its interactive UI, Codex only asks there, and T3's update buttons wait to be
+# pressed (they run these same commands). T3's own command is kept current by
+# t3code-autoupdate, together with its server.
+#
+# Safe while agents work: both installers put the new version beside the old
+# one and switch a symlink, so a running session keeps the binary it started
+# with and the next one gets the new version.
+#
+# The timer tries every hour. The first success of the day ends the day for
+# that tool, so a laptop that was asleep or offline, or a rate-limited download
+# (Codex's installer reads GitHub anonymously, 60 requests an hour per public
+# IP), only costs an hour. No token is used, so every home works the same way;
+# any in the environment is dropped.
+#
+# Pages, through chezmoi-autoupdate-notify (NOTIFY_SOURCE names us):
+#   - a tool whose updates failed on FAILED_DAYS separate days in a row;
+#   - a tool that no longer starts after its update, at once;
+#   - once per path, a tool some other installer put there (npm, a package).
+#     We leave it alone: its owner has to update it.
+# A tool this home does not have is not an error. Always exits 0.
+
+set -u
+PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+FAILED_DAYS=3
+who="$(id -un)@$(hostname -s 2>/dev/null || echo "?")"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/agent-cli-autoupdate"
+today=$(date +%F)
+log()    { printf '%s agent-cli-autoupdate[%s]: %s\n' "$(date '+%F %T')" "$who" "$*"; }
+notify() {
+    command -v chezmoi-autoupdate-notify >/dev/null 2>&1 &&
+        NOTIFY_SOURCE=agent-cli-autoupdate chezmoi-autoupdate-notify "$*" >/dev/null 2>&1
+    log "NOTIFY: $*"
+}
+mkdir -p "$state" || { notify "$who: agent-cli-autoupdate cannot create $state; not updating"; exit 0; }
+
+# Files per tool in $state: <tool>.ok      the day of the last success
+#                           <tool>.failed  the days failed since then, one a line
+#                           <tool>.foreign the path already paged about
+
+# The pager drops a message it sent in the last day, so the text names no error:
+# a different one each hour would page each hour. The journal has the details.
+failed() {
+    local tool=$1
+    grep -qxF "$today" "$state/$tool.failed" 2>/dev/null || printf '%s\n' "$today" >> "$state/$tool.failed"
+    if [ "$(grep -c . "$state/$tool.failed" 2>/dev/null)" -ge "$FAILED_DAYS" ]; then
+        notify "$who: $tool could not be updated since $(head -1 "$state/$tool.failed"); see journalctl --user -u agent-cli-autoupdate"
+    fi
+}
+
+# update_tool NAME DIR — DIR is where the tool's own installer keeps versions.
+update_tool() {
+    local tool=$1 dir=$2 path real before after out rc
+    [ "$(cat "$state/$tool.ok" 2>/dev/null)" != "$today" ] || return 0
+    path=$(command -v "$tool") || { log "no $tool in this home"; return 0; }
+    real=$(readlink -f -- "$path")
+    dir=$(readlink -f -- "$dir")
+    case "$real" in
+        "${dir:-/nonexistent}"/*) ;;
+        *)  if [ "$(cat "$state/$tool.foreign" 2>/dev/null)" != "$real" ]; then
+                notify "$who: $tool at $path ($real) was not installed by its own installer, so nothing here updates it"
+                printf '%s\n' "$real" > "$state/$tool.foreign"
+            else
+                log "$tool at $path is not ours to update"
+            fi
+            return 0 ;;
+    esac
+    before=$(timeout 60 "$path" --version 2>/dev/null </dev/null | head -1)
+    out=$(env -u GH_TOKEN -u GITHUB_TOKEN timeout 900 "$path" update 2>&1 </dev/null)
+    rc=$?
+    # The updater's word is not enough: what it left must still start.
+    if ! after=$(set -o pipefail; timeout 60 "$path" --version 2>/dev/null </dev/null | head -1) || [ -z "$after" ]; then
+        log "$tool update exited $rc: $(printf '%s\n' "$out" | tail -5 | tr '\n' ' ')"
+        notify "$who: $tool does not start after its update (was ${before:-unknown}); reinstall it"
+        failed "$tool"
+        return 0
+    fi
+    if [ "$rc" -ne 0 ]; then
+        log "$tool update exited $rc: $(printf '%s\n' "$out" | tail -5 | tr '\n' ' ')"
+        failed "$tool"
+        return 0
+    fi
+    printf '%s\n' "$today" > "$state/$tool.ok"
+    rm -f "$state/$tool.failed" "$state/$tool.foreign"
+    if [ "$before" = "$after" ]; then
+        log "$tool already current ($after)"
+    else
+        log "$tool updated: ${before:-unknown} -> $after"
+    fi
+}
+
+update_tool claude "$HOME/.local/share/claude/versions"
+update_tool codex "${CODEX_HOME:-$HOME/.codex}/packages/standalone"
+exit 0
